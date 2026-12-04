@@ -19,6 +19,7 @@ assert SMOKE_MODULE_SPEC is not None and SMOKE_MODULE_SPEC.loader is not None
 SMOKE_MODULE_SPEC.loader.exec_module(SMOKE_MODULE)
 EXPECTED_TOOLS = [
     "execute_python",
+    "execute_code",
     "get_execution",
     "cancel_execution",
     "list_executions",
@@ -46,7 +47,7 @@ if "tools/list" not in methods or "tools/call" not in methods:
     raise SystemExit(2)
 
 names = [
-    "execute_python", "get_execution", "cancel_execution", "list_executions",
+    "execute_python", "execute_code", "get_execution", "cancel_execution", "list_executions",
     "wait_execution", "create_environment", "get_environment",
     "list_environments", "wait_environment", "get_resource_profiles",
     "get_usage", "get_usage_summary", "get_quota",

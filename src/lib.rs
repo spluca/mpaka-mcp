@@ -142,12 +142,18 @@ impl ApiClient {
         memory_profile: Option<String>,
         cpu_profile: Option<String>,
         environment_id: Option<Uuid>,
+        language: String,
     ) -> Result<Execution, ApiError> {
         if code.trim().is_empty() {
             return Err(ApiError::input("code must not be empty"));
         }
         validate_idempotency_key(&idempotency_key)?;
-        let mut body = json!({"language": "python", "code": code});
+        if !matches!(language.as_str(), "python" | "javascript" | "typescript") {
+            return Err(ApiError::input(
+                "language must be python, javascript, or typescript",
+            ));
+        }
+        let mut body = json!({"language": language, "code": code});
         if let Some(timeout_ms) = timeout_ms {
             body["timeout_ms"] = json!(timeout_ms);
         }
@@ -197,15 +203,37 @@ impl ApiClient {
 
     async fn create_environment(
         &self,
-        requirements: Vec<String>,
+        language: String,
+        requirements: Option<Vec<String>>,
+        package_json: Option<serde_json::Value>,
+        package_lock: Option<serde_json::Value>,
         idempotency_key: String,
     ) -> Result<PythonEnvironment, ApiError> {
         validate_idempotency_key(&idempotency_key)?;
-        let requirements = validate_python_requirements(requirements)?;
+        let body = match language.as_str() {
+            "python" if package_json.is_none() && package_lock.is_none() => {
+                let requirements = validate_python_requirements(
+                    requirements
+                        .ok_or_else(|| ApiError::input("Python requirements are required"))?,
+                )?;
+                json!({"language":"python", "requirements":requirements})
+            }
+            "node" if requirements.is_none() => {
+                let package_json = package_json
+                    .ok_or_else(|| ApiError::input("package_json is required for Node"))?;
+                let package_lock = package_lock
+                    .ok_or_else(|| ApiError::input("package_lock is required for Node"))?;
+                json!({"language":"node", "package_json":package_json, "package_lock":package_lock})
+            }
+            "python" | "node" => {
+                return Err(ApiError::input("environment fields do not match language"));
+            }
+            _ => return Err(ApiError::input("language must be python or node")),
+        };
         let response = self
             .request(self.http.post(self.endpoint("/v1/environments")))
             .header("Idempotency-Key", idempotency_key)
-            .json(&json!({"requirements": requirements}))
+            .json(&body)
             .send()
             .await
             .map_err(ApiError::transport)?;
@@ -531,11 +559,22 @@ struct Execution {
     output_truncated: bool,
 }
 
+fn default_environment_language() -> String {
+    "python".into()
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct PythonEnvironment {
     id: Uuid,
     status: String,
+    #[serde(default = "default_environment_language")]
+    language: String,
+    #[serde(default)]
     requirements: Vec<String>,
+    #[serde(default)]
+    package_json: Option<serde_json::Value>,
+    #[serde(default)]
+    package_lock: Option<serde_json::Value>,
     artifact_sha256: Option<String>,
     artifact_size_bytes: Option<i64>,
     resolved_digest: Option<String>,
@@ -923,7 +962,13 @@ mod tests {
         let client = ApiClient::new(config).expect("API client");
 
         let create_error = client
-            .create_environment(vec!["requests==2.32.3".into()], "env-invalid-1".into())
+            .create_environment(
+                "python".into(),
+                Some(vec!["requests==2.32.3".into()]),
+                None,
+                None,
+                "env-invalid-1".into(),
+            )
             .await
             .expect_err("API rejects invalid package");
         let get_error = client
@@ -979,8 +1024,14 @@ mod tests {
         headers: HeaderMap,
         Json(body): Json<serde_json::Value>,
     ) -> Json<serde_json::Value> {
+        let language = body
+            .get("language")
+            .cloned()
+            .unwrap_or_else(|| json!("python"));
         *captured.0.lock().expect("capture lock") = Some((headers, body));
-        Json(execution_json())
+        let mut execution = execution_json();
+        execution["language"] = language;
+        Json(execution)
     }
 
     async fn capture_environment_creation(
@@ -988,8 +1039,17 @@ mod tests {
         headers: HeaderMap,
         Json(body): Json<serde_json::Value>,
     ) -> Json<serde_json::Value> {
+        let is_node = body.get("language").and_then(serde_json::Value::as_str) == Some("node");
         *captured.0.lock().expect("capture lock") = Some((headers, body));
-        Json(environment_json())
+        let mut environment = environment_json();
+        if is_node {
+            environment["language"] = json!("node");
+            environment["artifact_sha256"] = json!(format!("sha256:{}", "b".repeat(64)));
+            environment["resolved_digest"] = json!(format!("sha256:{}", "c".repeat(64)));
+            environment["package_json"] = json!({"name":"fixture"});
+            environment["package_lock"] = json!({"lockfileVersion":3});
+        }
+        Json(environment)
     }
 
     async fn capture_cancellation(
@@ -1827,6 +1887,7 @@ mod tests {
         let tools = tool_catalog();
         for name in [
             "execute_python",
+            "execute_code",
             "get_execution",
             "cancel_execution",
             "create_environment",
@@ -1979,6 +2040,7 @@ mod tests {
                 Some("custom_memory".into()),
                 Some("custom_cpu".into()),
                 Some(Uuid::parse_str("00000000-0000-0000-0000-000000000002").unwrap()),
+                "python".into(),
             )
             .await
             .expect("execution accepted");
@@ -2029,7 +2091,13 @@ mod tests {
         let client = ApiClient::new(config).expect("API client");
 
         let environment = client
-            .create_environment(vec!["Requests==2.32.3".into()], "env-operation-42".into())
+            .create_environment(
+                "python".into(),
+                Some(vec!["Requests==2.32.3".into()]),
+                None,
+                None,
+                "env-operation-42".into(),
+            )
             .await
             .expect("environment accepted");
         task.abort();
@@ -2044,6 +2112,99 @@ mod tests {
         assert_eq!(headers["idempotency-key"], "env-operation-42");
         assert_eq!(body["requirements"][0], "requests==2.32.3");
         assert_eq!(environment.status, "queued");
+    }
+
+    #[tokio::test]
+    async fn creates_node_environment_and_submits_javascript_with_its_id() {
+        let captured = CapturedRequest::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock API");
+        let address = listener.local_addr().expect("mock API address");
+        let app = Router::new()
+            .route("/v1/environments", post(capture_environment_creation))
+            .route("/v1/executions", post(capture_submission))
+            .with_state(captured.clone());
+        let task =
+            tokio::spawn(async move { axum::serve(listener, app).await.expect("serve mock API") });
+        let config = McpConfig::new(
+            Url::parse(&format!("http://{address}")).expect("mock API URL"),
+            "tenant-key-for-test".into(),
+            Duration::from_secs(5),
+        )
+        .expect("valid MCP config");
+        let client = ApiClient::new(config).expect("API client");
+        let package_json =
+            json!({"name":"fixture","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}});
+        let package_lock = json!({"name":"fixture","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"fixture","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}},"node_modules/left-pad":{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz","integrity":"sha512-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=="}}});
+        let environment = client
+            .create_environment(
+                "node".into(),
+                None,
+                Some(package_json.clone()),
+                Some(package_lock.clone()),
+                "node-env-operation".into(),
+            )
+            .await
+            .expect("Node environment accepted");
+        let (headers, body) = captured
+            .0
+            .lock()
+            .expect("capture lock")
+            .take()
+            .expect("captured create request");
+        assert_eq!(headers["idempotency-key"], "node-env-operation");
+        assert_eq!(body["language"], "node");
+        assert_eq!(body["package_json"], package_json);
+        assert_eq!(body["package_lock"], package_lock);
+        let environment_id = environment.id;
+
+        let execution = client
+            .submit_execution(
+                "import 'left-pad'; console.log('ok')".into(),
+                "node-job-operation".into(),
+                None,
+                None,
+                None,
+                Some(environment_id),
+                "javascript".into(),
+            )
+            .await
+            .expect("JavaScript execution accepted");
+        let (headers, body) = captured
+            .0
+            .lock()
+            .expect("capture lock")
+            .take()
+            .expect("captured execution request");
+        assert_eq!(headers["idempotency-key"], "node-job-operation");
+        assert_eq!(body["language"], "javascript");
+        assert_eq!(body["environment_id"], json!(environment_id));
+        assert_eq!(execution.language, "javascript");
+        let typescript = client
+            .submit_execution(
+                "import { value } from 'left-pad'; const typed: string = value; console.log(typed)"
+                    .into(),
+                "node-typescript-operation".into(),
+                None,
+                None,
+                None,
+                Some(environment_id),
+                "typescript".into(),
+            )
+            .await
+            .expect("TypeScript execution accepted");
+        let (headers, body) = captured
+            .0
+            .lock()
+            .expect("capture lock")
+            .take()
+            .expect("captured TypeScript request");
+        assert_eq!(headers["idempotency-key"], "node-typescript-operation");
+        assert_eq!(body["language"], "typescript");
+        assert_eq!(body["environment_id"], json!(environment_id));
+        assert_eq!(typescript.language, "typescript");
+        task.abort();
     }
 
     #[tokio::test]

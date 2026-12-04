@@ -4,12 +4,13 @@ The server exposes tools that call the tenant-scoped mPaka REST API:
 
 | Tool | Purpose |
 | --- | --- |
-| `execute_python` | Submit Python code with an idempotency key and optional resource profile or environment. |
+| `execute_code` | Submit Python, JavaScript, or single-file TypeScript code with an idempotency key and optional resource profile or environment. |
+| `execute_python` | Backward-compatible execution tool; `language` defaults to `python` and also accepts JavaScript or TypeScript. |
 | `get_execution` | Retrieve an execution by ID. |
 | `cancel_execution` | Request cancellation of an execution. |
 | `list_executions` | List executions with supported filters and pagination. |
 | `wait_execution` | Poll an execution for a bounded period. |
-| `create_environment` | Request a Python environment from pinned package requirements. |
+| `create_environment` | Request a Python environment from pinned requirements or a Node environment from npm `package_json` and `package_lock` objects. |
 | `get_environment` | Retrieve an environment by ID. |
 | `list_environments` | List environments with pagination. |
 | `wait_environment` | Poll an environment for a bounded period. |
@@ -36,11 +37,16 @@ preserve the API's `error.code` in the MCP tool error, including
 `environments_unavailable`; locally generated validation and transport errors
 use MCP-specific codes.
 
-For controlled deployment acceptance, CLI runs first to create and verify one
-`requests==2.32.3` environment. MCP then calls `wait_environment` and
-`execute_python` with that same `environment_id`, waits for completion, and
-checks stdout `2.32.3`, exit code `0`, Firecracker mode, and the artifact SHA-256
-reported by the environment. Use distinct idempotency keys for each client
+For controlled deployment acceptance, CLI creates and verifies one reusable
+environment first. MCP calls `wait_environment` and submits code with that same
+`environment_id`, waits for completion, and compares the artifact SHA-256
+reported by the environment. For Node, create with `language: "node"` and the
+npm manifest and lock objects, then call `execute_code` with `language` set to `javascript` or
+`typescript`. Existing clients can also use `execute_python` with its optional
+`language` field. JavaScript uses `.mjs`; TypeScript accepts a
+single `.mts` file with erasable types only. A wait deadline returns the latest
+state and preserves the ID so the caller can wait again. Use `get_execution` or
+`cancel_execution` to inspect or cancel the submitted job. Use distinct idempotency keys for each client
 operation. The public API does not return the durable Builder job ID or the
 persisted execution environment reference; correlate these through Builder
 records/logs and the execution database row. The shared smoke runner leaves
