@@ -86,9 +86,31 @@ pub struct WaitEnvironmentInput {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ExecutePythonInput {
-    /// Python source; the API enforces the current maximum reported by get_resource_profiles.
+    /// Runtime language: python, javascript, or typescript. TypeScript accepts a single .mts file with erasable types.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Source code; the API enforces the current maximum reported by get_resource_profiles.
     pub code: String,
     /// Stable operation key. Reuse it with the identical input after an ambiguous response.
+    pub idempotency_key: String,
+    /// Optional wall-clock timeout in milliseconds, validated against current API limits.
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub memory_profile: Option<String>,
+    #[serde(default)]
+    pub cpu_profile: Option<String>,
+    #[serde(default)]
+    pub environment_id: Option<Uuid>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ExecuteCodeInput {
+    /// Runtime language: python, javascript, or typescript. TypeScript accepts a single .mts file with erasable types.
+    pub language: String,
+    /// Source code; the API enforces the current maximum reported by get_resource_profiles.
+    pub code: String,
+    /// Stable operation key. Reuse it with identical input after an ambiguous response.
     pub idempotency_key: String,
     /// Optional wall-clock timeout in milliseconds, validated against current API limits.
     #[serde(default)]
@@ -114,8 +136,18 @@ pub struct CancelExecutionInput {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct CreateEnvironmentInput {
-    /// Pinned packages, such as ["requests==2.32.3"]. Package index and network settings are platform controlled.
-    pub requirements: Vec<String>,
+    /// Environment language: python (default) or node.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Pinned Python packages, such as ["requests==2.32.3"].
+    #[serde(default)]
+    pub requirements: Option<Vec<String>>,
+    /// Node package.json object. Required for Node environments.
+    #[serde(default)]
+    pub package_json: Option<serde_json::Value>,
+    /// Node package-lock.json v3 object. Required for Node environments.
+    #[serde(default)]
+    pub package_lock: Option<serde_json::Value>,
     /// Stable operation key to reuse with identical requirements after an ambiguous response.
     pub idempotency_key: String,
 }
@@ -306,7 +338,7 @@ impl MpakaMcpServer {
     }
 
     #[tool(
-        description = "Submit Python code for isolated execution. Supply a stable idempotency_key and reuse it with identical input after an ambiguous response. Returns the execution ID immediately; poll with get_execution.",
+        description = "Submit Python, JavaScript, or single-file TypeScript code for isolated execution. Supply a stable idempotency_key and reuse it with identical input after an ambiguous response. Returns the execution ID immediately; poll with get_execution.",
         output_schema = output_schema_for::<Execution>(),
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
     )]
@@ -324,6 +356,35 @@ impl MpakaMcpServer {
                 input.memory_profile,
                 input.cpu_profile,
                 input.environment_id,
+                input.language.unwrap_or_else(|| "python".into()),
+            )
+            .await
+        {
+            Ok(execution) => Ok(tool_success(&execution)),
+            Err(error) => Ok(tool_failure(error)),
+        }
+    }
+
+    #[tool(
+        description = "Submit Python, JavaScript, or single-file TypeScript code for isolated execution. TypeScript accepts one .mts file with erasable types. Supply a stable idempotency_key and the optional environment_id returned by create_environment.",
+        output_schema = output_schema_for::<Execution>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    async fn execute_code(
+        &self,
+        Parameters(input): Parameters<ExecuteCodeInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let _permit = self.acquire_tool_permit().await?;
+        match self
+            .client
+            .submit_execution(
+                input.code,
+                input.idempotency_key,
+                input.timeout_ms,
+                input.memory_profile,
+                input.cpu_profile,
+                input.environment_id,
+                input.language,
             )
             .await
         {
@@ -367,7 +428,7 @@ impl MpakaMcpServer {
     }
 
     #[tool(
-        description = "Create a reusable Python environment from pinned package requirements. Supply a stable idempotency_key and reuse it with identical requirements after an ambiguous response. Returns the current build status without waiting for completion.",
+        description = "Create a reusable Python environment from pinned requirements or a Node environment from package.json and package-lock.json. Node admits pure JavaScript packages from the approved npm registry. Supply a stable idempotency_key and reuse it with identical requirements after an ambiguous response. Returns the current build status without waiting for completion.",
         output_schema = output_schema_for::<PythonEnvironment>(),
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
     )]
@@ -378,7 +439,13 @@ impl MpakaMcpServer {
         let _permit = self.acquire_tool_permit().await?;
         match self
             .client
-            .create_environment(input.requirements, input.idempotency_key)
+            .create_environment(
+                input.language.unwrap_or_else(|| "python".into()),
+                input.requirements,
+                input.package_json,
+                input.package_lock,
+                input.idempotency_key,
+            )
             .await
         {
             Ok(environment) => Ok(tool_success_value(&environment)),
@@ -387,7 +454,7 @@ impl MpakaMcpServer {
     }
 
     #[tool(
-        description = "Get the build status and artifact metadata for an environment belonging to the configured API key's tenant.",
+        description = "Get the build status, runtime language, and artifact digest for an environment belonging to the configured API key's tenant.",
         output_schema = output_schema_for::<PythonEnvironment>(),
         annotations(read_only_hint = true, open_world_hint = true)
     )]
@@ -403,7 +470,7 @@ impl MpakaMcpServer {
     }
 
     #[tool(
-        description = "List reusable Python environments for the configured tenant from GET /v1/environments. Results are ordered newest first and paginated.",
+        description = "List reusable Python and Node environments for the configured tenant from GET /v1/environments. Results are ordered newest first and paginated.",
         output_schema = output_schema_for::<EnvironmentPage>(),
         annotations(read_only_hint = true, open_world_hint = true)
     )]

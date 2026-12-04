@@ -15,7 +15,7 @@ MPAKA_API_URL = "https://api.mpaka.dev"
 ```
 
 Restart Codex after changing the configuration. Check that its MCP tool list
-contains `create_environment`, `wait_environment`, `execute_python`, and
+contains `create_environment`, `wait_environment`, `execute_code`, `execute_python`, and
 `wait_execution` before submitting work.
 
 ## Live stdio integration check

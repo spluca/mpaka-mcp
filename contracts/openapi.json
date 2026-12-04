@@ -316,6 +316,7 @@
             ]
           },
           "language": {
+            "description": "python is always available. javascript and typescript require the explicitly enabled Node.js runtime. TypeScript accepts a single .mts file using erasable types only; syntax requiring transformation (such as enums or parameter properties) fails with ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX.",
             "type": "string"
           },
           "memory_mb": {
@@ -367,16 +368,28 @@
       "CreatePythonEnvironmentRequest": {
         "additionalProperties": false,
         "properties": {
+          "language": {
+            "default": "python",
+            "description": "Runtime profile: `python` (the default) or `node`.",
+            "type": "string"
+          },
+          "package_json": {
+            "description": "npm package manifest object. Required for Node environments."
+          },
+          "package_lock": {
+            "description": "npm v3 lockfile object. Every package must use registry.npmjs.org and SHA-512 integrity."
+          },
           "requirements": {
+            "description": "Pinned Python requirements. Required for Python environments.",
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
-        "required": [
-          "requirements"
-        ],
         "type": "object"
       },
       "CreatedApiKeyResponse": {
@@ -826,6 +839,11 @@
             "format": "uuid",
             "type": "string"
           },
+          "language": {
+            "type": "string"
+          },
+          "package_json": true,
+          "package_lock": true,
           "requirements": {
             "items": {
               "type": "string"
@@ -847,6 +865,7 @@
         },
         "required": [
           "id",
+          "language",
           "status",
           "requirements",
           "created_at",
@@ -871,6 +890,13 @@
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
+          },
+          "enabled_languages": {
+            "description": "Languages enabled on this API instance; Node.js languages appear only when RUSTBOX_NODE_ENABLED is true.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "guest_cpu_profiles": {
             "items": {
@@ -923,10 +949,20 @@
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
+          },
+          "supported_languages": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
           }
         },
         "required": [
           "language",
+          "supported_languages",
+          "enabled_languages",
           "max_code_bytes",
           "min_timeout_ms",
           "max_timeout_ms",
@@ -1070,7 +1106,7 @@
     }
   },
   "info": {
-    "description": "Customer-facing API for Python execution, reusable environments, account management, and resource usage.",
+    "description": "Customer-facing API for Python, JavaScript, and TypeScript execution, reusable dependency environments, account management, and resource usage.",
     "title": "mPaka API",
     "version": "0.1.0"
   },
@@ -1317,7 +1353,7 @@
         ]
       },
       "post": {
-        "description": "",
+        "description": "Python uses pinned `requirements`; Node uses `package_json` and the complete `package_lock` object from npm lockfile v3. Every Node package must come from `registry.npmjs.org`, include SHA-512 integrity, and have no install script. Example Node body: `{\\\"language\\\":\\\"node\\\",\\\"package_json\\\":{\\\"name\\\":\\\"app\\\",\\\"version\\\":\\\"1.0.0\\\",\\\"dependencies\\\":{\\\"left-pad\\\":\\\"1.3.0\\\"}},\\\"package_lock\\\":{\\\"name\\\":\\\"app\\\",\\\"version\\\":\\\"1.0.0\\\",\\\"lockfileVersion\\\":3,\\\"packages\\\":{\\\"\\\":{\\\"name\\\":\\\"app\\\",\\\"version\\\":\\\"1.0.0\\\",\\\"dependencies\\\":{\\\"left-pad\\\":\\\"1.3.0\\\"}},\\\"node_modules/left-pad\\\":{\\\"version\\\":\\\"1.3.0\\\",\\\"resolved\\\":\\\"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz\\\",\\\"integrity\\\":\\\"sha512-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa==\\\"}}}}`. Include an `Idempotency-Key` header (1 to 128 characters) to make retries safe. A Node build returns `503 node_builder_unavailable` until the approved private npm proxy is configured.",
         "operationId": "create_python_environment",
         "requestBody": {
           "content": {
@@ -1333,6 +1369,43 @@
           "202": {
             "content": {
               "application/json": {
+                "example": {
+                  "artifact_sha256": null,
+                  "artifact_size_bytes": null,
+                  "created_at": "2026-12-04T00:00:00Z",
+                  "id": "00000000-0000-0000-0000-000000000000",
+                  "language": "node",
+                  "package_json": {
+                    "dependencies": {
+                      "left-pad": "1.3.0"
+                    },
+                    "name": "app",
+                    "version": "1.0.0"
+                  },
+                  "package_lock": {
+                    "lockfileVersion": 3,
+                    "name": "app",
+                    "packages": {
+                      "": {
+                        "dependencies": {
+                          "left-pad": "1.3.0"
+                        },
+                        "name": "app",
+                        "version": "1.0.0"
+                      },
+                      "node_modules/left-pad": {
+                        "integrity": "sha512-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa==",
+                        "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
+                        "version": "1.3.0"
+                      }
+                    },
+                    "version": "1.0.0"
+                  },
+                  "requirements": [],
+                  "resolved_digest": null,
+                  "status": "queued",
+                  "updated_at": "2026-12-04T00:00:00Z"
+                },
                 "schema": {
                   "$ref": "#/components/schemas/PythonEnvironmentResponse"
                 }
@@ -1398,7 +1471,7 @@
                 }
               }
             },
-            "description": "Python environments or Builder queue unavailable"
+            "description": "Environment builder, approved npm proxy, or Builder queue unavailable"
           }
         },
         "security": [
@@ -1409,7 +1482,7 @@
             "cookie_session": []
           }
         ],
-        "summary": "Build a reusable Python environment from pinned package requirements. Include an Idempotency-Key header (1 to 128 characters) to make retries safe.",
+        "summary": "Create a reusable dependency environment.",
         "tags": [
           "Environments"
         ]
@@ -1677,7 +1750,7 @@
             "cookie_session": []
           }
         ],
-        "summary": "Submit Python code for execution. Include an Idempotency-Key header (1 to 128 characters) to make retries safe.",
+        "summary": "Submit Python, JavaScript, or TypeScript code for execution. Include an Idempotency-Key header (1 to 128 characters) to make retries safe.",
         "tags": [
           "Executions"
         ]

@@ -14,6 +14,7 @@ from jsonschema import validators
 
 EXPECTED_TOOLS = {
     "execute_python",
+    "execute_code",
     "get_execution",
     "cancel_execution",
     "list_executions",
