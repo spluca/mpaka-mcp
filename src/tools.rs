@@ -349,15 +349,15 @@ impl MpakaMcpServer {
         let _permit = self.acquire_tool_permit().await?;
         match self
             .client
-            .submit_execution(
-                input.code,
-                input.idempotency_key,
-                input.timeout_ms,
-                input.memory_profile,
-                input.cpu_profile,
-                input.environment_id,
-                input.language.unwrap_or_else(|| "python".into()),
-            )
+            .submit_execution(ExecutionSubmission {
+                code: input.code,
+                idempotency_key: input.idempotency_key,
+                timeout_ms: input.timeout_ms,
+                memory_profile: input.memory_profile,
+                cpu_profile: input.cpu_profile,
+                environment_id: input.environment_id,
+                language: input.language.unwrap_or_else(|| "python".into()),
+            })
             .await
         {
             Ok(execution) => Ok(tool_success(&execution)),
@@ -377,15 +377,15 @@ impl MpakaMcpServer {
         let _permit = self.acquire_tool_permit().await?;
         match self
             .client
-            .submit_execution(
-                input.code,
-                input.idempotency_key,
-                input.timeout_ms,
-                input.memory_profile,
-                input.cpu_profile,
-                input.environment_id,
-                input.language,
-            )
+            .submit_execution(ExecutionSubmission {
+                code: input.code,
+                idempotency_key: input.idempotency_key,
+                timeout_ms: input.timeout_ms,
+                memory_profile: input.memory_profile,
+                cpu_profile: input.cpu_profile,
+                environment_id: input.environment_id,
+                language: input.language,
+            })
             .await
         {
             Ok(execution) => Ok(tool_success(&execution)),
