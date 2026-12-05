@@ -125,6 +125,16 @@ pub struct ApiClient {
     http: Client,
 }
 
+struct ExecutionSubmission {
+    code: String,
+    idempotency_key: String,
+    timeout_ms: Option<u64>,
+    memory_profile: Option<String>,
+    cpu_profile: Option<String>,
+    environment_id: Option<Uuid>,
+    language: String,
+}
+
 impl ApiClient {
     pub fn new(config: McpConfig) -> Result<Self, reqwest::Error> {
         let http = Client::builder()
@@ -136,14 +146,17 @@ impl ApiClient {
 
     async fn submit_execution(
         &self,
-        code: String,
-        idempotency_key: String,
-        timeout_ms: Option<u64>,
-        memory_profile: Option<String>,
-        cpu_profile: Option<String>,
-        environment_id: Option<Uuid>,
-        language: String,
+        submission: ExecutionSubmission,
     ) -> Result<Execution, ApiError> {
+        let ExecutionSubmission {
+            code,
+            idempotency_key,
+            timeout_ms,
+            memory_profile,
+            cpu_profile,
+            environment_id,
+            language,
+        } = submission;
         if code.trim().is_empty() {
             return Err(ApiError::input("code must not be empty"));
         }
@@ -2033,15 +2046,17 @@ mod tests {
 
         let code = "x".repeat(256 * 1024 + 1);
         let execution = client
-            .submit_execution(
-                code.clone(),
-                "operation-42".into(),
-                Some(15_000),
-                Some("custom_memory".into()),
-                Some("custom_cpu".into()),
-                Some(Uuid::parse_str("00000000-0000-0000-0000-000000000002").unwrap()),
-                "python".into(),
-            )
+            .submit_execution(ExecutionSubmission {
+                code: code.clone(),
+                idempotency_key: "operation-42".into(),
+                timeout_ms: Some(15_000),
+                memory_profile: Some("custom_memory".into()),
+                cpu_profile: Some("custom_cpu".into()),
+                environment_id: Some(
+                    Uuid::parse_str("00000000-0000-0000-0000-000000000002").unwrap(),
+                ),
+                language: "python".into(),
+            })
             .await
             .expect("execution accepted");
         task.abort();
@@ -2160,15 +2175,15 @@ mod tests {
         let environment_id = environment.id;
 
         let execution = client
-            .submit_execution(
-                "import 'left-pad'; console.log('ok')".into(),
-                "node-job-operation".into(),
-                None,
-                None,
-                None,
-                Some(environment_id),
-                "javascript".into(),
-            )
+            .submit_execution(ExecutionSubmission {
+                code: "import 'left-pad'; console.log('ok')".into(),
+                idempotency_key: "node-job-operation".into(),
+                timeout_ms: None,
+                memory_profile: None,
+                cpu_profile: None,
+                environment_id: Some(environment_id),
+                language: "javascript".into(),
+            })
             .await
             .expect("JavaScript execution accepted");
         let (headers, body) = captured
@@ -2182,16 +2197,16 @@ mod tests {
         assert_eq!(body["environment_id"], json!(environment_id));
         assert_eq!(execution.language, "javascript");
         let typescript = client
-            .submit_execution(
-                "import { value } from 'left-pad'; const typed: string = value; console.log(typed)"
+            .submit_execution(ExecutionSubmission {
+                code: "import { value } from 'left-pad'; const typed: string = value; console.log(typed)"
                     .into(),
-                "node-typescript-operation".into(),
-                None,
-                None,
-                None,
-                Some(environment_id),
-                "typescript".into(),
-            )
+                idempotency_key: "node-typescript-operation".into(),
+                timeout_ms: None,
+                memory_profile: None,
+                cpu_profile: None,
+                environment_id: Some(environment_id),
+                language: "typescript".into(),
+            })
             .await
             .expect("TypeScript execution accepted");
         let (headers, body) = captured
