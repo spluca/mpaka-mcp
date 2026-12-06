@@ -895,10 +895,11 @@ mod tests {
     };
 
     #[test]
-    fn checked_in_openapi_covers_mcp_routes_states_and_errors() {
+    fn checked_in_openapi_matches_api_version_and_covers_mcp_routes_states_and_errors() {
         let contract: serde_json::Value =
             serde_json::from_str(include_str!("../contracts/openapi.json"))
                 .expect("OpenAPI fixture");
+        assert_eq!(contract["info"]["version"], "0.2.0");
         let paths = &contract["paths"];
         let schemas = &contract["components"]["schemas"];
 
