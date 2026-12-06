@@ -12,12 +12,22 @@ grep -q 'actions/setup-python@v7' "$workflow"
 grep -q 'mcp.mpaka.dev' "$workflow"
 grep -q 'MPAKA_MCP_CLOUDFLARE_API_TOKEN' "$workflow"
 grep -q 'MPAKA_MCP_RELEASE_SIGNING_KEY' "$workflow"
-grep -q 'gh release create' "$workflow"
+grep -q 'scripts/mcp-github-release.sh' "$workflow"
+if grep -q 'gh release create' "$workflow"; then
+  echo 'GitHub release creation must go through the retry-safe helper' >&2
+  exit 1
+fi
 grep -q 'cargo build --locked --release -p mpaka-mcp' "$workflow"
 grep -q 'MPAKA_MCP_RELEASE_VERSION' "$workflow"
 grep -q 'tools/list' "$root/scripts/mcp-binary-smoke.py"
 grep -q 'manifest.json.sig' "$root/install"
 grep -q 'manifest.json.sig' "$root/install.ps1"
+
+bash "$root/scripts/mcp-github-release-test.sh"
+bash -n "$root/scripts/mcp-github-release.sh" "$root/scripts/mcp-github-release-test.sh"
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck "$root/scripts/mcp-github-release.sh" "$root/scripts/mcp-github-release-test.sh"
+fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
